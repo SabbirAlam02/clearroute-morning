@@ -1,3 +1,4 @@
+import { CHAT_HISTORY_LIMIT, CHAT_HISTORY_TEXT_LIMIT } from '../../shared/chatLimits.js';
 import type {
   AirQualityReading,
   ChatMessage,
@@ -24,36 +25,46 @@ export interface BootstrapPayload {
   geminiConfigured: boolean;
 }
 
-async function parseJsonOrThrow<T>(response: Response): Promise<T> {
-  const payload = (await response.json().catch(() => ({}))) as {
-    error?: string;
-  };
+async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(url, init);
+  const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
-    throw new Error(payload.error || `Request failed (${response.status})`);
+    const message = payload && typeof payload === 'object' && 'error' in payload
+      && typeof payload.error === 'string' ? payload.error : `Request failed (${response.status})`;
+    throw new Error(message);
+  }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw new Error('The server returned an unreadable response. Please try again.');
   }
   return payload as T;
+}
+
+function postJson<T>(url: string, body: unknown): Promise<T> {
+  return requestJson<T>(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  });
 }
 
 export async function fetchBootstrap(
   city: string,
   signal?: AbortSignal
 ): Promise<BootstrapPayload> {
-  const res = await fetch(
+  return requestJson<BootstrapPayload>(
     `/api/bootstrap?city=${encodeURIComponent(city.trim())}`,
     { signal }
   );
-  return parseJsonOrThrow<BootstrapPayload>(res);
 }
 
 export async function fetchLiveAirQuality(
   city: string,
   signal?: AbortSignal
 ): Promise<AirQualityReading> {
-  const res = await fetch(
+  const data = await requestJson<{ airQuality: AirQualityReading }>(
     `/api/air-quality?city=${encodeURIComponent(city.trim())}`,
     { signal }
   );
-  const data = await parseJsonOrThrow<{ airQuality: AirQualityReading }>(res);
   return data.airQuality;
 }
 
@@ -61,12 +72,7 @@ export async function submitManualAirQuality(
   city: string,
   pm25UgM3: number
 ): Promise<AirQualityReading> {
-  const res = await fetch('/api/air-quality/manual', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ city: city.trim(), pm25UgM3 })
-  });
-  const data = await parseJsonOrThrow<{ airQuality: AirQualityReading }>(res);
+  const data = await postJson<{ airQuality: AirQualityReading }>('/api/air-quality/manual', { city: city.trim(), pm25UgM3 });
   return data.airQuality;
 }
 
@@ -75,12 +81,7 @@ export async function generateMorningPlan(params: {
   airQuality?: AirQualityReading;
   previousPlanSummary?: PreviousPlanSummaryInput;
 }): Promise<PlanResponsePayload> {
-  const res = await fetch('/api/plan', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(params)
-  });
-  return parseJsonOrThrow<PlanResponsePayload>(res);
+  return postJson<PlanResponsePayload>('/api/plan', params);
 }
 
 export async function askCoachFollowUp(params: {
@@ -94,10 +95,7 @@ export async function askCoachFollowUp(params: {
   const selectedEval = params.plan.evaluatedTravelOptions.find(
     (item) => item.modeId === params.plan.selectedModeId
   );
-  const res = await fetch('/api/chat', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
+  return postJson<ChatResponsePayload>('/api/chat', {
       question: params.question,
       householdInput: params.householdInput,
       airQuality: params.airQuality,
@@ -125,10 +123,10 @@ export async function askCoachFollowUp(params: {
           }))
       },
       planDiff: params.planDiff,
-      history: params.history.slice(-6)
-    })
+      history: params.history.slice(-CHAT_HISTORY_LIMIT).map(({ role, content }) => ({
+        role, content: content.trim().slice(0, CHAT_HISTORY_TEXT_LIMIT)
+      }))
   });
-  return parseJsonOrThrow<ChatResponsePayload>(res);
 }
 
 export async function postCommunityNotice(params: {
@@ -137,13 +135,5 @@ export async function postCommunityNotice(params: {
   schoolWindow: string;
   message: string;
 }): Promise<{ notice: CommunityNotice; notices: CommunityNotice[] }> {
-  const res = await fetch('/api/community', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(params)
-  });
-  return parseJsonOrThrow<{
-    notice: CommunityNotice;
-    notices: CommunityNotice[];
-  }>(res);
+  return postJson<{ notice: CommunityNotice; notices: CommunityNotice[] }>('/api/community', params);
 }

@@ -115,6 +115,7 @@ export function App() {
                   currency={(planInputSnapshot ?? householdInput).budgetCurrency}
                 />
                 <GeminiCoachPanel
+                  key={planResult.plan.planId}
                   householdInput={planInputSnapshot ?? householdInput}
                   airQuality={planResult.plan.airQualitySnapshot}
                   plan={planResult.plan}

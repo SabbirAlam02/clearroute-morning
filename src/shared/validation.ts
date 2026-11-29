@@ -1,3 +1,4 @@
+import { CHAT_HISTORY_LIMIT, CHAT_HISTORY_TEXT_LIMIT } from './chatLimits.js';
 import { z } from 'zod';
 
 const TIME_24H_REGEX = /^([01]\d|2[0-3]):([0-5]\d)$/;
@@ -181,10 +182,10 @@ export const ChatRequestSchema = z.object({
     .array(
       z.object({
         role: z.enum(['user', 'assistant']),
-        content: z.string().trim().min(1).max(600)
+        content: z.string().trim().min(1).max(CHAT_HISTORY_TEXT_LIMIT)
       })
     )
-    .max(6)
+    .max(CHAT_HISTORY_LIMIT)
     .default([])
 });
 
