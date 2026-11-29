@@ -39,7 +39,7 @@ export function useAirQuality(city: string) {
     }
     void bootstrap();
     return () => {
-      selection.current++;
+      selection.current = selection.current + 1;
       controller.abort();
     };
   }, []);
@@ -61,7 +61,7 @@ export function useAirQuality(city: string) {
   function refresh() {
     const query = city.trim();
     if (query.length < 2) {
-      selection.current++;
+      selection.current = selection.current + 1;
       setLoading(false);
       setError('Enter a city name of at least 2 characters first.');
       return;
@@ -88,7 +88,7 @@ export function useAirQuality(city: string) {
     const savedSelection = selection.current;
     return (snapshot: AirQualityReading) => {
       if (savedSelection !== selection.current) return;
-      selection.current++;
+      selection.current = selection.current + 1;
       setReading(snapshot);
       setError(null);
       setLoading(false);

@@ -133,6 +133,12 @@ export function App() {
           </div>
         </div>
       </main>
+
+      <footer className="app-footer">
+        ClearRoute Morning uses Open-Meteo hourly CAMS air quality, US EPA May
+        2024 PM2.5 AQI breakpoints, deterministic household constraint rules, and
+        Gemini AI grounded explanations.
+      </footer>
     </div>
   );
 }
