@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { DEFAULT_HOUSEHOLD_INPUT, TRAVEL_MODE_ORDER } from '../shared/constants.js';
 import type { HouseholdInput } from '../shared/types.js';
 import { useAirQuality } from './hooks/useAirQuality.js';
@@ -6,6 +6,7 @@ import { useMorningPlan } from './hooks/useMorningPlan.js';
 import { AirQualityBanner } from './components/AirQualityBanner.js';
 import { CommunityActionPanel } from './components/CommunityActionPanel.js';
 import { GeminiCoachPanel } from './components/GeminiCoachPanel.js';
+import { MorningOverview } from './components/MorningOverview.js';
 import { HeaderBar } from './components/HeaderBar.js';
 import { HouseholdForm } from './components/HouseholdForm.js';
 import { PlanCards } from './components/PlanCards.js';
@@ -34,6 +35,12 @@ export function App() {
   const plan = useMorningPlan();
   const planInputSnapshot = plan.current?.household;
   const planResult = plan.current?.response;
+
+  const resultRegion = useRef<HTMLDivElement>(null);
+  const resultId = planResult?.plan.planId;
+  useEffect(() => {
+    if (resultId) resultRegion.current?.focus();
+  }, [resultId]);
 
   function handleGeneratePlan(validatedInput: HouseholdInput) {
     return plan.generate(validatedInput, air.reading, air.capturePlanReading());
@@ -78,28 +85,15 @@ export function App() {
             isSubmitting={plan.loading}
           />
 
-          <div>
+          <div id="plan-result" ref={resultRegion} tabIndex={-1} role="region" aria-label="Your morning plan">
             {plan.error && (
               <div className="alert alert--danger" role="alert">
                 <strong>Plan generation failed:</strong> {plan.error}
               </div>
             )}
 
-            {!planResult ? (
-              <section className="card" aria-labelledby="empty-plan-heading">
-                <h2 id="empty-plan-heading">Ready to Build Your Morning Plan</h2>
-                <p className="mb-sm">
-                  Confirm your city, school start time, available travel modes,
-                  and daily budget on the left, then select{' '}
-                  <strong>Generate Morning Plan</strong>.
-                </p>
-                <p className="aq-meta mb-0">
-                  All availability, budget, timing, and smog-safety limits are
-                  enforced deterministically in code before Gemini explains your
-                  plan.
-                </p>
-              </section>
-            ) : (
+            <MorningOverview plan={planResult?.plan} />
+            {planResult && (
               <>
                 {hasUnappliedFormEdits && (
                   <div className="alert alert--warn" role="status">

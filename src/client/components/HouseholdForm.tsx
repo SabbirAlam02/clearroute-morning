@@ -75,7 +75,7 @@ export function HouseholdForm({
 
   return (
     <section className="card" aria-labelledby="household-form-heading">
-      <h2 id="household-form-heading">Household Constraints &amp; Options</h2>
+      <h2 id="household-form-heading" tabIndex={-1}>Your morning details</h2>
 
       {summaryError && (
         <div

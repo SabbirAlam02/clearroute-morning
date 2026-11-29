@@ -600,3 +600,43 @@ table.eval-table {
   text-align: center;
 }
 
+
+/* A quiet sunrise frames the planner; the route and departure stay prominent. */
+:root {
+  --bg-page: #f6f5ef;
+  --brand-primary: #125548;
+  --radius-md: 16px;
+  --border-color: #cbd6cd;
+}
+.app-header {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: #123e38;
+  color: #f8f6e9;
+  padding: clamp(1.3rem, 4vw, 3rem);
+  border: 0;
+}
+.masthead { display: flex; justify-content: space-between; align-items: baseline; gap: .7rem; flex-wrap: wrap; }
+.app-header__eyebrow { color: #c1e3ce; }
+.masthead nav { display: flex; gap: 1.15rem; }
+.masthead a { color: #fff; text-underline-offset: .23em; }
+.hero-copy { margin-top: 2rem; max-width: 41rem; }
+.app-header h1 { font: 500 clamp(2.2rem, 6vw, 4.6rem)/1.05 Georgia, serif; letter-spacing: -.045em; }
+.app-header h1 em { color: #f7cf8d; }
+.app-header__question { color: #ecf2e8; max-width: 37rem; font-weight: 400; }
+.sunrise { position: absolute; z-index: -1; bottom: 0; right: 0; width: 28%; height: 70%; overflow: hidden; }
+.sunrise i { position: absolute; right: 20%; top: 12%; width: 25%; aspect-ratio: 1; border-radius: 50%; background: #f5cd88; }
+.sunrise b, .sunrise::after { content: ''; position: absolute; width: 125%; height: 80%; bottom: -43%; left: -15%; border-radius: 50%; background: #528374; transform: rotate(10deg); }
+.sunrise::after { left: 22%; bottom: -37%; background: #356d5d; transform: rotate(-14deg); }
+.overview { background: #eaf3e9; border-color: #bbd4c5; }
+.overview a { color: #114d41; font-weight: 650; text-underline-offset: .2em; }
+.first-steps { padding-left: 1.5rem; }
+.first-steps li { padding-left: .25rem; margin: .48rem 0; }
+.first-steps li::marker { color: #195849; font-weight: 700; }
+.route-facts { display: flex; flex-wrap: wrap; gap: 1rem 2.5rem; }
+.route-facts dt { color: var(--text-secondary); font-size: .9rem; }
+.route-facts dd { margin: 0; font-weight: 700; font-size: 1.45rem; }
+#plan-result { min-width: 0; scroll-margin-top: 1rem; }
+.app-header a:focus-visible { outline-color: #f7cf8d; }
+@media (max-width: 850px) { .sunrise { display: none; } }

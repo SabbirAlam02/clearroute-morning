@@ -89,7 +89,7 @@ export function GeminiCoachPanel({
 
   return (
     <section className="card" aria-labelledby="coach-qa-heading">
-      <h2 id="coach-qa-heading">Ask the Clean-Air Coach (Follow-Up Q&amp;A)</h2>
+      <h2 id="coach-qa-heading">Ask about your plan</h2>
       <p className="aq-meta">
         Answers use your latest household inputs ({householdInput.city},{' '}
         {householdInput.schoolStartTime} start, School Bus ={' '}
