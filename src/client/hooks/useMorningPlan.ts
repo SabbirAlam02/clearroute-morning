@@ -1,24 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import type { PreviousPlanSummaryInput } from '../../shared/decisionEngine.js';
+import { summarizePreviousPlan } from '../../shared/planDiff.js';
 import type { AirQualityReading, HouseholdInput, PlanResponsePayload } from '../../shared/types.js';
 import { generateMorningPlan } from '../api/client.js';
 
 interface GeneratedPlan {
   household: HouseholdInput;
   response: PlanResponsePayload;
-}
-
-function summarizePreviousPlan(current: GeneratedPlan): PreviousPlanSummaryInput {
-  const { plan } = current.response;
-  return {
-    selectedModeId: plan.selectedModeId,
-    selectedModeLabel: plan.selectedModeLabel,
-    recommendedDepartureTime: plan.recommendedDepartureTime,
-    allocatedTravelCostInr: plan.allocatedTravelCostInr,
-    indoorActionTitle: plan.recommendations.indoorAirQuality.title,
-    sustainableActionTitle: plan.recommendations.sustainableAlternative.title,
-    householdInput: current.household
-  };
 }
 
 export function useMorningPlan() {
@@ -42,7 +29,7 @@ export function useMorningPlan() {
       const response = await generateMorningPlan({
         householdInput: household,
         airQuality: otherCity ? undefined : reading ?? undefined,
-        previousPlanSummary: current ? summarizePreviousPlan(current) : undefined
+        previousPlanSummary: current ? summarizePreviousPlan(current.response.plan, current.household) : undefined
       });
       if (request !== latest.current) return;
       setCurrent({ household, response });

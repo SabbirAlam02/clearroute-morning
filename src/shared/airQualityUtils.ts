@@ -40,13 +40,17 @@ function interpolateBreakpoint(truncatedPm25: number, bp: Breakpoint): number {
   return Math.round(ratio * (truncatedPm25 - bp.cLow) + bp.iLow);
 }
 
+export function truncatePm25(value: number): number {
+  return Math.floor(Math.max(0, value) * 10) / 10;
+}
+
 /**
  * Computes US EPA PM2.5 AQI using May 2024 breakpoints (truncating PM2.5 to 1 decimal place).
  * Values above 325.4 µg/m³ ("Beyond the AQI", AQI > 500) continue linearly using the
  * Hazardous (225.5–325.4 µg/m³ -> 301–500) slope per AirNow / EPA TAD guidance.
  */
 export function computeUsAqiFromPm25(pm25UgM3: number): number {
-  const truncated = Math.floor((Math.max(0, pm25UgM3) + 1e-9) * 10) / 10;
+  const truncated = truncatePm25(pm25UgM3);
   for (const bp of PM25_BREAKPOINTS) {
     if (truncated <= bp.cHigh) {
       return interpolateBreakpoint(truncated, bp);

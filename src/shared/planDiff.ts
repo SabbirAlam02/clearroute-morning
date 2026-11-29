@@ -1,4 +1,5 @@
 import {
+  HOME_VENTILATION_LABELS,
   TRAVEL_MODE_ORDER,
   TRAVEL_MODE_SPECS,
   formatCurrencyFromInr
@@ -15,9 +16,23 @@ export interface PreviousPlanSummaryInput {
   selectedModeLabel: string | null;
   recommendedDepartureTime: string | null;
   allocatedTravelCostInr: number;
+  airQuality?: Pick<MorningPlan['airQualitySnapshot'], 'pm25UgM3' | 'usAqi'>;
   indoorActionTitle: string;
   sustainableActionTitle: string;
   householdInput: HouseholdInput;
+}
+
+export function summarizePreviousPlan(plan: MorningPlan, household: HouseholdInput): PreviousPlanSummaryInput {
+  return {
+    selectedModeId: plan.selectedModeId,
+    selectedModeLabel: plan.selectedModeLabel,
+    recommendedDepartureTime: plan.recommendedDepartureTime,
+    allocatedTravelCostInr: plan.allocatedTravelCostInr,
+    indoorActionTitle: plan.recommendations.indoorAirQuality.title,
+    sustainableActionTitle: plan.recommendations.sustainableAlternative.title,
+    airQuality: { pm25UgM3: plan.airQualitySnapshot.pm25UgM3, usAqi: plan.airQualitySnapshot.usAqi },
+    householdInput: household
+  };
 }
 
 function collectChangedInputs(
@@ -66,6 +81,12 @@ function collectChangedInputs(
     );
   }
 
+  if (prevIn.homeVentilation !== currentInput.homeVentilation) {
+    changedInputs.push(`Home ventilation: ${HOME_VENTILATION_LABELS[prevIn.homeVentilation]} → ${HOME_VENTILATION_LABELS[currentInput.homeVentilation]}`);
+  }
+  if (prevIn.childHasAsthmaOrSensitivity !== currentInput.childHasAsthmaOrSensitivity) {
+    changedInputs.push(`Child sensitivity: ${prevIn.childHasAsthmaOrSensitivity ? 'Yes' : 'No'} → ${currentInput.childHasAsthmaOrSensitivity ? 'Yes' : 'No'}`);
+  }
   return changedInputs;
 }
 
@@ -85,7 +106,7 @@ function buildWhyPlanChanged(
     const busReason =
       busEval?.rejectionReasons[0] ?? 'School Bus marked unavailable.';
     return current.selectedModeLabel
-      ? `${busReason} The solver selected ${current.selectedModeLabel} as the next lowest-emission enclosed option fitting your ${currentInput.schoolStartTime} bell and ${formatCurrencyFromInr(current.dailyBudgetInr, currentInput.budgetCurrency)} budget.`
+      ? `${busReason} The solver selected ${current.selectedModeLabel} as the highest-ranked available option fitting your ${currentInput.schoolStartTime} bell and ${formatCurrencyFromInr(current.dailyBudgetInr, currentInput.budgetCurrency)} budget.`
       : `${busReason} No remaining enabled travel option satisfied all timing, budget, and smog safety constraints.`;
   }
 
@@ -97,7 +118,9 @@ function buildWhyPlanChanged(
   }
 
   if (changedInputs.length > 0 && current.selectedModeLabel) {
-    return `After updating (${changedInputs.join('; ')}), ${current.selectedModeLabel} became the top-ranked feasible choice under your active rules.`;
+    return previous.selectedModeId === current.selectedModeId
+      ? `${current.selectedModeLabel} still fits the current air quality and household constraints.`
+      : `${current.selectedModeLabel} ranks first among the options that fit the current air quality and household constraints.`;
   }
 
   return 'Plan recalculated using your latest household inputs.';
@@ -120,6 +143,11 @@ export function computePlanDiff(
     previous.householdInput,
     currentInput
   );
+  const previousAir = previous.airQuality;
+  const currentAir = current.airQualitySnapshot;
+  if (previousAir && (previousAir.pm25UgM3 !== currentAir.pm25UgM3 || previousAir.usAqi !== currentAir.usAqi)) {
+    changedInputs.push(`Air quality: PM2.5 ${previousAir.pm25UgM3} → ${currentAir.pm25UgM3} µg/m³; US AQI ${previousAir.usAqi} → ${currentAir.usAqi}`);
+  }
   const whatChanged: string[] = [];
   const whatStayedRelevant: string[] = [];
 
@@ -132,6 +160,10 @@ export function computePlanDiff(
       : 'No feasible travel option (constraint conflict)';
     whatChanged.push(`Morning travel routine: ${prevDesc} → ${currDesc}.`);
   } else {
+    if (previous.recommendedDepartureTime && current.recommendedDepartureTime &&
+        previous.recommendedDepartureTime !== current.recommendedDepartureTime) {
+      whatChanged.push(`Departure time: ${previous.recommendedDepartureTime} → ${current.recommendedDepartureTime}.`);
+    }
     whatStayedRelevant.push(
       `Morning travel option stayed ${current.selectedModeLabel ?? 'in conflict state'}.`
     );

@@ -127,6 +127,7 @@ export const PlanRequestSchema = z.object({
       selectedModeLabel: z.string().max(100).nullable(),
       recommendedDepartureTime: z.string().max(10).nullable(),
       allocatedTravelCostInr: z.number().min(0).max(100000),
+      airQuality: AirQualityReadingSchema.pick({ pm25UgM3: true, usAqi: true }).optional(),
       indoorActionTitle: z.string().max(160),
       sustainableActionTitle: z.string().max(160),
       householdInput: HouseholdInputSchema
@@ -171,7 +172,7 @@ export const ChatRequestSchema = z.object({
   planDiff: z
     .object({
       hasPreviousPlan: z.boolean(),
-      changedInputs: z.array(z.string().max(180)).max(12),
+      changedInputs: z.array(z.string().max(180)).max(14),
       whatChanged: z.array(z.string().max(260)).max(8),
       whatStayedRelevant: z.array(z.string().max(260)).max(8),
       whyItChanged: z.string().max(500)

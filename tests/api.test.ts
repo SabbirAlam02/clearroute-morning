@@ -462,3 +462,10 @@ it('rejects personal contact details in the arrival window before storing a noti
   expect(result.body.fieldErrors.schoolWindow).toBeDefined();
   expect(communityStore.listNotices()).toEqual(before);
 });
+
+it('keeps a manual reading just below the 9.1 breakpoint in its original AQI band', async () => {
+  const { app } = createApp();
+  const response = await invokeApp(app, 'POST', '/api/air-quality/manual', { city: 'Delhi', pm25UgM3: 9.09 });
+  expect(response.status).toBe(200);
+  expect(response.body.airQuality).toMatchObject({ pm25UgM3: 9.0, usAqi: 50, category: 'Good' });
+});

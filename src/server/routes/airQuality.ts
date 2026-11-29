@@ -3,6 +3,7 @@ import { Router } from 'express';
 import {
   classifyUsAqi,
   computeUsAqiFromPm25,
+  truncatePm25,
   evaluateAirQualityStaleness
 } from '../../shared/airQualityUtils.js';
 import { SAMPLE_AIR_QUALITY_PRESETS } from '../../shared/constants.js';
@@ -71,8 +72,8 @@ export function createAirQualityRouter(
     }
 
     const { city, pm25UgM3 } = parsed.data;
-    const roundedPm25 = Number(pm25UgM3.toFixed(1));
-    const usAqi = computeUsAqiFromPm25(roundedPm25);
+    const reportedPm25 = truncatePm25(pm25UgM3);
+    const usAqi = computeUsAqiFromPm25(reportedPm25);
     const timestampIso = new Date().toISOString();
     const staleness = evaluateAirQualityStaleness(timestampIso);
 
@@ -81,7 +82,7 @@ export function createAirQualityRouter(
       airQuality: {
         cityQuery: city,
         resolvedLocation: `${city} (Manual Parent Entry)`,
-        pm25UgM3: roundedPm25,
+        pm25UgM3: reportedPm25,
         pm10UgM3: null,
         usAqi,
         category: classifyUsAqi(usAqi),
