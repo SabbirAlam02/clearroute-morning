@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   GeminiCoachService,
   classifyGeminiError,
+  type ChatContextInput,
   type GeminiClientLike
 } from '../src/server/services/geminiService.js';
 import {
@@ -11,13 +12,65 @@ import {
   formatCurrencyFromInr
 } from '../src/shared/constants.js';
 import { buildMorningPlan } from '../src/shared/decisionEngine.js';
-import type { HouseholdInput } from '../src/shared/types.js';
+import type { HouseholdInput, MorningPlan } from '../src/shared/types.js';
 
 const DEL_AQ = SAMPLE_AIR_QUALITY_PRESETS.delhi_severe_winter!;
+
+function chatContext(householdInput: HouseholdInput, plan: MorningPlan, question: string): ChatContextInput {
+  const chosenMode = plan.evaluatedTravelOptions.find(mode => mode.modeId === plan.selectedModeId);
+  return {
+    householdInput, question,
+    airQuality: plan.airQualitySnapshot,
+    history: [],
+    planSummary: {
+      routineStatus: plan.routineStatus,
+      selectedModeLabel: plan.selectedModeLabel,
+      recommendedDepartureTime: plan.recommendedDepartureTime,
+      availableWindowMinutes: plan.availableWindowMinutes,
+      baselineCommuteDurationMinutes: plan.baselineCommuteDurationMinutes,
+      selectedModeDurationMinutes: chosenMode?.requiredMinutes ?? null,
+      allocatedTravelCostInr: plan.allocatedTravelCostInr,
+      remainingBudgetInr: plan.remainingBudgetInr,
+      conflictExplanation: plan.conflictExplanation,
+      constraintChangePrompts: plan.constraintChangePrompts,
+      routineWhat: plan.recommendations.routine.whatToDo,
+      indoorWhat: plan.recommendations.indoorAirQuality.whatToDo,
+      sustainableWhat: plan.recommendations.sustainableAlternative.whatToDo,
+      rejectedModes: []
+    }
+  };
+}
 
 describe('GeminiCoachService diagnostics & timing consistency', () => {
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it('reuses identical plan facts and refreshes when the AQI or comparison changes', async () => {
+    const generateText = vi.fn<GeminiClientLike['generateText']>()
+      .mockResolvedValueOnce('Original plan')
+      .mockResolvedValueOnce('Updated AQI')
+      .mockResolvedValueOnce('Compared with a prior plan');
+    const service = new GeminiCoachService({ client: { generateText } });
+    const plan = buildMorningPlan(DEFAULT_HOUSEHOLD_INPUT, DEL_AQ);
+    const updated = {
+      ...plan,
+      airQualitySnapshot: { ...plan.airQualitySnapshot, usAqi: 360 }
+    };
+    const original = await service.explainMorningPlan(DEFAULT_HOUSEHOLD_INPUT, plan, null);
+    const repeat = await service.explainMorningPlan(DEFAULT_HOUSEHOLD_INPUT, plan, null);
+    expect(repeat.text).toBe(original.text);
+    expect(generateText).toHaveBeenCalledTimes(1);
+
+    const newAqi = await service.explainMorningPlan(DEFAULT_HOUSEHOLD_INPUT, updated, null);
+    expect(newAqi.text).toBe('Updated AQI');
+    const diff = {
+      hasPreviousPlan: true, changedInputs: [], whatChanged: [], whatStayedRelevant: [],
+      whyItChanged: 'The travel options stayed the same.'
+    };
+    const comparison = await service.explainMorningPlan(DEFAULT_HOUSEHOLD_INPUT, updated, diff);
+    expect(comparison.text).toBe('Compared with a prior plan');
+    expect(generateText).toHaveBeenCalledTimes(3);
   });
 
   it('classifies timeout, rate limit, configuration error, and provider error distinctly', () => {
@@ -145,74 +198,28 @@ describe('GeminiCoachService diagnostics & timing consistency', () => {
     const fallbackCoach = new GeminiCoachService({ apiKey: '' });
 
     const defaultPlan = buildMorningPlan(DEFAULT_HOUSEHOLD_INPUT, DEL_AQ);
-    const busEvalDefault = defaultPlan.evaluatedTravelOptions.find(
-      (e) => e.modeId === 'schoolBus'
-    )!;
 
     const timingQuestion =
       'What is our morning timing window versus commute duration?';
 
-    await liveCoach.answerFollowUp({
-      question: timingQuestion,
-      householdInput: DEFAULT_HOUSEHOLD_INPUT,
-      airQuality: DEL_AQ,
-      planSummary: {
-        routineStatus: defaultPlan.routineStatus,
-        selectedModeLabel: defaultPlan.selectedModeLabel,
-        recommendedDepartureTime: defaultPlan.recommendedDepartureTime,
-        availableWindowMinutes: defaultPlan.availableWindowMinutes,
-        baselineCommuteDurationMinutes:
-          defaultPlan.baselineCommuteDurationMinutes,
-        selectedModeDurationMinutes: busEvalDefault.requiredMinutes,
-        allocatedTravelCostInr: defaultPlan.allocatedTravelCostInr,
-        remainingBudgetInr: defaultPlan.remainingBudgetInr,
-        conflictExplanation: defaultPlan.conflictExplanation,
-        constraintChangePrompts: defaultPlan.constraintChangePrompts,
-        routineWhat: defaultPlan.recommendations.routine.whatToDo,
-        indoorWhat: defaultPlan.recommendations.indoorAirQuality.whatToDo,
-        sustainableWhat:
-          defaultPlan.recommendations.sustainableAlternative.whatToDo,
-        rejectedModes: []
-      },
-      planDiff: null,
-      history: []
-    });
+    await liveCoach.answerFollowUp(
+      chatContext(DEFAULT_HOUSEHOLD_INPUT, defaultPlan, timingQuestion)
+    );
 
     const firstGeminiFacts = JSON.parse(capturedPayloads[0]!).timingFacts;
     expect(firstGeminiFacts.availableWindowMinutes).toBe(60);
     expect(firstGeminiFacts.baselineCommuteDurationMinutes).toBe(25);
     expect(firstGeminiFacts.selectedModeDurationMinutes).toBe(34);
 
-    const fallbackDefault = await fallbackCoach.answerFollowUp({
-      question: timingQuestion,
-      householdInput: DEFAULT_HOUSEHOLD_INPUT,
-      airQuality: DEL_AQ,
-      planSummary: {
-        routineStatus: defaultPlan.routineStatus,
-        selectedModeLabel: defaultPlan.selectedModeLabel,
-        recommendedDepartureTime: defaultPlan.recommendedDepartureTime,
-        availableWindowMinutes: defaultPlan.availableWindowMinutes,
-        baselineCommuteDurationMinutes:
-          defaultPlan.baselineCommuteDurationMinutes,
-        selectedModeDurationMinutes: busEvalDefault.requiredMinutes,
-        allocatedTravelCostInr: defaultPlan.allocatedTravelCostInr,
-        remainingBudgetInr: defaultPlan.remainingBudgetInr,
-        conflictExplanation: defaultPlan.conflictExplanation,
-        constraintChangePrompts: defaultPlan.constraintChangePrompts,
-        routineWhat: defaultPlan.recommendations.routine.whatToDo,
-        indoorWhat: defaultPlan.recommendations.indoorAirQuality.whatToDo,
-        sustainableWhat:
-          defaultPlan.recommendations.sustainableAlternative.whatToDo,
-        rejectedModes: []
-      },
-      planDiff: null,
-      history: []
-    });
+    const fallbackDefault = await fallbackCoach.answerFollowUp(
+      chatContext(DEFAULT_HOUSEHOLD_INPUT, defaultPlan, timingQuestion)
+    );
 
     expect(fallbackDefault.usedFallback).toBe(true);
     expect(fallbackDefault.answer).toContain('60 minutes');
     expect(fallbackDefault.answer).toContain('25 minutes');
     expect(fallbackDefault.answer).toContain('34 minutes door-to-door');
+    expect(fallbackDefault.answer).toContain('26 minutes between getting ready and leaving');
 
     // Change household times and commute duration and verify both Gemini payload & fallback answer reflect the new numbers
     const changedInput: HouseholdInput = {
@@ -222,66 +229,19 @@ describe('GeminiCoachService diagnostics & timing consistency', () => {
       commuteDurationMinutes: 30
     };
     const changedPlan = buildMorningPlan(changedInput, DEL_AQ);
-    const busEvalChanged = changedPlan.evaluatedTravelOptions.find(
-      (e) => e.modeId === 'schoolBus'
-    )!;
 
-    await liveCoach.answerFollowUp({
-      question: timingQuestion,
-      householdInput: changedInput,
-      airQuality: DEL_AQ,
-      planSummary: {
-        routineStatus: changedPlan.routineStatus,
-        selectedModeLabel: changedPlan.selectedModeLabel,
-        recommendedDepartureTime: changedPlan.recommendedDepartureTime,
-        availableWindowMinutes: changedPlan.availableWindowMinutes,
-        baselineCommuteDurationMinutes:
-          changedPlan.baselineCommuteDurationMinutes,
-        selectedModeDurationMinutes: busEvalChanged.requiredMinutes,
-        allocatedTravelCostInr: changedPlan.allocatedTravelCostInr,
-        remainingBudgetInr: changedPlan.remainingBudgetInr,
-        conflictExplanation: changedPlan.conflictExplanation,
-        constraintChangePrompts: changedPlan.constraintChangePrompts,
-        routineWhat: changedPlan.recommendations.routine.whatToDo,
-        indoorWhat: changedPlan.recommendations.indoorAirQuality.whatToDo,
-        sustainableWhat:
-          changedPlan.recommendations.sustainableAlternative.whatToDo,
-        rejectedModes: []
-      },
-      planDiff: null,
-      history: []
-    });
+    await liveCoach.answerFollowUp(
+      chatContext(changedInput, changedPlan, timingQuestion)
+    );
 
     const secondGeminiFacts = JSON.parse(capturedPayloads[1]!).timingFacts;
     expect(secondGeminiFacts.availableWindowMinutes).toBe(45);
     expect(secondGeminiFacts.baselineCommuteDurationMinutes).toBe(30);
     expect(secondGeminiFacts.selectedModeDurationMinutes).toBe(40);
 
-    const fallbackChanged = await fallbackCoach.answerFollowUp({
-      question: timingQuestion,
-      householdInput: changedInput,
-      airQuality: DEL_AQ,
-      planSummary: {
-        routineStatus: changedPlan.routineStatus,
-        selectedModeLabel: changedPlan.selectedModeLabel,
-        recommendedDepartureTime: changedPlan.recommendedDepartureTime,
-        availableWindowMinutes: changedPlan.availableWindowMinutes,
-        baselineCommuteDurationMinutes:
-          changedPlan.baselineCommuteDurationMinutes,
-        selectedModeDurationMinutes: busEvalChanged.requiredMinutes,
-        allocatedTravelCostInr: changedPlan.allocatedTravelCostInr,
-        remainingBudgetInr: changedPlan.remainingBudgetInr,
-        conflictExplanation: changedPlan.conflictExplanation,
-        constraintChangePrompts: changedPlan.constraintChangePrompts,
-        routineWhat: changedPlan.recommendations.routine.whatToDo,
-        indoorWhat: changedPlan.recommendations.indoorAirQuality.whatToDo,
-        sustainableWhat:
-          changedPlan.recommendations.sustainableAlternative.whatToDo,
-        rejectedModes: []
-      },
-      planDiff: null,
-      history: []
-    });
+    const fallbackChanged = await fallbackCoach.answerFollowUp(
+      chatContext(changedInput, changedPlan, timingQuestion)
+    );
 
     expect(fallbackChanged.answer).toContain('45 minutes');
     expect(fallbackChanged.answer).toContain('30 minutes');
@@ -315,33 +275,9 @@ describe('GeminiCoachService diagnostics & timing consistency', () => {
       );
       expect(planFallback.text).toContain(expectedBudgetText);
 
-      const busEval = plan.evaluatedTravelOptions.find(
-        (e) => e.modeId === 'schoolBus'
-      )!;
-      const chatFallback = await fallbackCoach.answerFollowUp({
-        question: 'What is our budget and commute plan?',
-        householdInput: input,
-        airQuality: DEL_AQ,
-        planSummary: {
-          routineStatus: plan.routineStatus,
-          selectedModeLabel: plan.selectedModeLabel,
-          recommendedDepartureTime: plan.recommendedDepartureTime,
-          availableWindowMinutes: plan.availableWindowMinutes,
-          baselineCommuteDurationMinutes: plan.baselineCommuteDurationMinutes,
-          selectedModeDurationMinutes: busEval.requiredMinutes,
-          allocatedTravelCostInr: plan.allocatedTravelCostInr,
-          remainingBudgetInr: plan.remainingBudgetInr,
-          conflictExplanation: plan.conflictExplanation,
-          constraintChangePrompts: plan.constraintChangePrompts,
-          routineWhat: plan.recommendations.routine.whatToDo,
-          indoorWhat: plan.recommendations.indoorAirQuality.whatToDo,
-          sustainableWhat:
-            plan.recommendations.sustainableAlternative.whatToDo,
-          rejectedModes: []
-        },
-        planDiff: null,
-        history: []
-      });
+      const chatFallback = await fallbackCoach.answerFollowUp(
+        chatContext(input, plan, 'What is our budget and commute plan?')
+      );
 
       expect(chatFallback.answer).toContain(expectedBudgetText);
     }

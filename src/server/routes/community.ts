@@ -1,3 +1,4 @@
+import { validationFailure } from '../http.js';
 import { Router } from 'express';
 import { CommunityNoticeInputSchema } from '../../shared/validation.js';
 import type { CommunityStore } from '../services/communityStore.js';
@@ -12,12 +13,7 @@ export function createCommunityRouter(communityStore: CommunityStore): Router {
   router.post('/', (req, res) => {
     const parsed = CommunityNoticeInputSchema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({
-        error:
-          parsed.error.issues[0]?.message ??
-          'Community message failed validation or privacy checks.',
-        fieldErrors: parsed.error.flatten().fieldErrors
-      });
+      res.status(400).json(validationFailure(parsed.error));
       return;
     }
 

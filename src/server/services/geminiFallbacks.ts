@@ -205,7 +205,7 @@ function formatTimingExplanation(
     if (timing.selectedModeDurationMinutes !== null) {
       const slack =
         timing.availableWindowMinutes - timing.selectedModeDurationMinutes;
-      return `${windowSentence} ${planSummary.selectedModeLabel} takes ${timing.selectedModeDurationMinutes} minutes door-to-door (including mode factor and boarding buffer), so departing at ${timing.recommendedDepartureTime} fits inside your ${timing.availableWindowMinutes}-minute window with ${Math.max(0, slack)} minutes of margin before ${timing.schoolStartTime}.`;
+      return `${windowSentence} ${planSummary.selectedModeLabel} takes ${timing.selectedModeDurationMinutes} minutes door-to-door (including mode factor and boarding buffer), so departing at ${timing.recommendedDepartureTime} fits inside your ${timing.availableWindowMinutes}-minute window with ${Math.max(0, slack)} minutes between getting ready and leaving; arrival is planned for ${timing.schoolStartTime}.`;
     }
     return `${windowSentence} ${planSummary.selectedModeLabel} departs at ${timing.recommendedDepartureTime} to arrive by ${timing.schoolStartTime}.`;
   }

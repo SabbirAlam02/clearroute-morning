@@ -181,28 +181,30 @@ function computeExposureRiskLevel(
   return 'Moderate';
 }
 
+export function commutePriorityFor(
+  pm25UgM3: number,
+  usAqi?: number
+): 'smogPriority' | 'cleanAirPriority' {
+  return pm25UgM3 > PM25_ACTIVE_COMMUTE_CAP_UG_M3 ||
+    (usAqi !== undefined && usAqi > US_AQI_ACTIVE_COMMUTE_CAP)
+    ? 'smogPriority'
+    : 'cleanAirPriority';
+}
+
 export function selectBestTravelOption(
   evaluations: TravelOptionEvaluation[],
   pm25UgM3: number,
   usAqi?: number
 ): TravelOptionEvaluation | null {
-  const feasible = evaluations.filter((item) => item.feasible);
-  if (feasible.length === 0) {
-    return null;
+  const priority = commutePriorityFor(pm25UgM3, usAqi);
+  let best: TravelOptionEvaluation | null = null;
+  for (const option of evaluations) {
+    if (!option.feasible) continue;
+    if (!best || TRAVEL_MODE_SPECS[option.modeId][priority] < TRAVEL_MODE_SPECS[best.modeId][priority]) {
+      best = option;
+    }
   }
-
-  const isPollutedMorning =
-    pm25UgM3 > PM25_ACTIVE_COMMUTE_CAP_UG_M3 ||
-    (typeof usAqi === 'number' && usAqi > US_AQI_ACTIVE_COMMUTE_CAP);
-  feasible.sort((a, b) => {
-    const specA = TRAVEL_MODE_SPECS[a.modeId];
-    const specB = TRAVEL_MODE_SPECS[b.modeId];
-    const rankA = isPollutedMorning ? specA.smogPriority : specA.cleanAirPriority;
-    const rankB = isPollutedMorning ? specB.smogPriority : specB.cleanAirPriority;
-    return rankA - rankB;
-  });
-
-  return feasible[0] ?? null;
+  return best;
 }
 
 /**
@@ -234,27 +236,18 @@ export function buildConstraintConflictPrompts(
     input.budgetCurrency
   );
 
-  const busEval = evaluations.find(
-    (e) =>
-      e.modeId === 'schoolBus' &&
-      failsOnlyConstraint(e.constraints, 'availability')
+  const unavailable = evaluations.filter(option => failsOnlyConstraint(option.constraints, 'availability'));
+  const bus = unavailable.find(option => option.modeId === 'schoolBus');
+  const sharedRide = unavailable.find(option =>
+    option.modeId === 'carpool' || option.modeId === 'metroOrPublicTransit'
   );
-  if (busEval) {
+  const alternatives = [bus, sharedRide].filter(option => option !== undefined);
+  // Where no shared service fits, offer another mode only if availability alone blocks it.
+  if (alternatives.length === 0 && unavailable[0]) alternatives.push(unavailable[0]);
+  for (const option of alternatives) {
     prompts.push({
-      constraint: 'Travel availability (School Bus)',
-      suggestion: `Enable School Bus (${busEval.estimatedCostDisplay}, ${busEval.requiredMinutes} min) if a route serves your stop.`
-    });
-  }
-
-  const sharedAlternative = evaluations.find(
-    (e) =>
-      (e.modeId === 'carpool' || e.modeId === 'metroOrPublicTransit') &&
-      failsOnlyConstraint(e.constraints, 'availability')
-  );
-  if (sharedAlternative) {
-    prompts.push({
-      constraint: `Travel availability (${sharedAlternative.label})`,
-      suggestion: `Coordinate ${sharedAlternative.label} (${sharedAlternative.estimatedCostDisplay}, needs ${sharedAlternative.requiredMinutes} min).`
+      constraint: `Travel availability (${option.label})`,
+      suggestion: `Check whether ${option.label} is available (${option.estimatedCostDisplay}, ${option.requiredMinutes} min door-to-door).`
     });
   }
 
@@ -291,13 +284,10 @@ export function buildConstraintConflictPrompts(
 
   const hasSingleConstraintUnlock = prompts.length > 0;
 
-  if (
-    pm25UgM3 > PM25_ACTIVE_COMMUTE_CAP_UG_M3 ||
-    (typeof usAqi === 'number' && usAqi > US_AQI_ACTIVE_COMMUTE_CAP)
-  ) {
+  if (commutePriorityFor(pm25UgM3, usAqi) === 'smogPriority') {
     prompts.push({
       constraint: 'School schedule / smog advisory',
-      suggestion: `With PM2.5 at ${pm25UgM3.toFixed(1)} µg/m³, ask the school about remote smog-day learning or a delayed morning bell while arranging enclosed transport.`
+      suggestion: `With PM2.5 at ${pm25UgM3.toFixed(1)} µg/m³${usAqi === undefined ? '' : ` and US AQI at ${usAqi}`}, ask the school about remote smog-day learning or a delayed morning bell while arranging enclosed transport.`
     });
   }
 

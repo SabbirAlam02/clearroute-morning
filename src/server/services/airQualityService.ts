@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import {
   classifyUsAqi,
   computeUsAqiFromPm25,
@@ -11,19 +12,36 @@ const GEOCODE_TTL_MS = 24 * 60 * 60 * 1000;
 const REQUEST_TIMEOUT_MS = 5000;
 const MAX_CACHE_ENTRIES = 200;
 
-interface GeoResult {
-  name: string;
-  country?: string;
-  admin1?: string;
-  latitude: number;
-  longitude: number;
-}
+const geoResultSchema = z.object({
+  name: z.string().trim().min(1),
+  country: z.string().optional(),
+  admin1: z.string().optional(),
+  latitude: z.number().finite().min(-90).max(90),
+  longitude: z.number().finite().min(-180).max(180)
+});
+type GeoResult = z.infer<typeof geoResultSchema>;
+const geoResponseSchema = z.object({ results: z.array(geoResultSchema).optional() });
 
-const CITY_QUERY_ALIASES: Record<string, string> = {
-  'delhi-ncr': 'New Delhi',
-  'delhi ncr': 'New Delhi',
-  ncr: 'New Delhi'
-};
+const utcObservationTime = z.string().datetime({ local: true, offset: true })
+  // The request specifies GMT; timestamps without an explicit offset are in UTC.
+  .transform(time => /(?:Z|[+-]\d{2}:?\d{2})$/.test(time) ? time : time + 'Z')
+  .refine(time => Number.isFinite(Date.parse(time)))
+  .transform(time => new Date(time).toISOString());
+const pollutantValue = z.number().finite().nonnegative();
+const currentResponseSchema = z.object({
+  current: z.object({
+    time: utcObservationTime,
+    pm2_5: pollutantValue,
+    pm10: pollutantValue.nullish(),
+    us_aqi: pollutantValue.nullish()
+  })
+});
+
+const CITY_QUERY_ALIASES = new Map([
+  ['delhi-ncr', 'New Delhi'],
+  ['delhi ncr', 'New Delhi'],
+  ['ncr', 'New Delhi']
+]);
 
 export interface AirQualityFetchOutcome {
   ok: true;
@@ -61,7 +79,7 @@ export class AirQualityService {
 
   public normalizeCityQuery(rawCity: string): string {
     const trimmed = rawCity.trim();
-    const alias = CITY_QUERY_ALIASES[trimmed.toLowerCase()];
+    const alias = CITY_QUERY_ALIASES.get(trimmed.toLowerCase());
     return alias ?? trimmed;
   }
 
@@ -109,90 +127,48 @@ export class AirQualityService {
     aqUrl.searchParams.set('current', 'pm2_5,pm10,us_aqi');
     aqUrl.searchParams.set('timezone', 'GMT');
 
-    try {
-      const response = await this.fetchWithTimeout(aqUrl.toString());
-      if (!response.ok) {
-        return {
-          ok: false,
-          code: 'UPSTREAM_UNAVAILABLE',
-          message: `Open-Meteo air-quality service returned status ${response.status}. Use a clearly labeled sample dataset or enter a manual reading.`
-        };
-      }
+    const response = await this.fetchJson(aqUrl, 'Open-Meteo air-quality');
+    if (!response.ok) return response;
 
-      const data = (await response.json()) as {
-        current?: {
-          time?: string;
-          pm2_5?: number;
-          pm10?: number;
-          us_aqi?: number;
-        };
-      };
-
-      const current = data?.current;
-      if (
-        !current ||
-        typeof current.pm2_5 !== 'number' ||
-        Number.isNaN(current.pm2_5)
-      ) {
-        return {
-          ok: false,
-          code: 'INVALID_RESPONSE',
-          message:
-            'Live air-quality response was missing PM2.5 data. Select sample data or enter a local monitor reading.'
-        };
-      }
-
-      const pm25UgM3 = Math.max(0, Number(current.pm2_5.toFixed(1)));
-      const pm10UgM3 =
-        typeof current.pm10 === 'number' && !Number.isNaN(current.pm10)
-          ? Math.max(0, Number(current.pm10.toFixed(1)))
-          : null;
-      const usAqi =
-        typeof current.us_aqi === 'number' && !Number.isNaN(current.us_aqi)
-          ? Math.max(0, Math.round(current.us_aqi))
-          : computeUsAqiFromPm25(pm25UgM3);
-
-      const rawTime = current.time ?? new Date(nowMs).toISOString();
-      const timestampIso = rawTime.endsWith('Z') || rawTime.includes('+')
-        ? rawTime
-        : `${rawTime}:00Z`.replace(/:00:00Z$/, ':00Z');
-      const normalizedIso = Number.isNaN(Date.parse(timestampIso))
-        ? new Date(nowMs).toISOString()
-        : new Date(Date.parse(timestampIso)).toISOString();
-
-      const staleness = evaluateAirQualityStaleness(normalizedIso, nowMs);
-      const locationParts = [geo.name, geo.admin1, geo.country].filter(Boolean);
-
-      const reading: AirQualityReading = {
-        cityQuery: rawCity.trim(),
-        resolvedLocation: `${locationParts.join(', ')} (${geo.latitude.toFixed(2)}°, ${geo.longitude.toFixed(2)}°)`,
-        pm25UgM3,
-        pm10UgM3,
-        usAqi,
-        category: classifyUsAqi(usAqi),
-        source: 'Live · Open-Meteo Air Quality API',
-        dataOrigin: 'live',
-        timestampIso: normalizedIso,
-        isStale: staleness.isStale,
-        staleReason: staleness.staleReason,
-        units: {
-          pm25: 'µg/m³',
-          pm10: 'µg/m³',
-          usAqi: 'US AQI (0-500+)'
-        }
-      };
-
-      this.airQualityCache.set(cityKey, reading, CACHE_TTL_MS, nowMs);
-
-      return { ok: true, reading, cached: false };
-    } catch {
+    const parsed = currentResponseSchema.safeParse(response.data);
+    if (!parsed.success) {
       return {
         ok: false,
-        code: 'UPSTREAM_UNAVAILABLE',
-        message:
-          'Unable to reach Open-Meteo air-quality service within 5 seconds. Select clearly labeled sample data or enter a manual reading.'
+        code: 'INVALID_RESPONSE',
+        message: 'The live air-quality reading has invalid measurements or observation time. Select sample data or enter a local monitor reading.'
       };
     }
+    const current = parsed.data.current;
+    const normalizedIso = current.time;
+    const pm25UgM3 = Number(current.pm2_5.toFixed(1));
+    const pm10UgM3 = current.pm10 == null ? null : Number(current.pm10.toFixed(1));
+    const usAqi = current.us_aqi == null ? computeUsAqiFromPm25(current.pm2_5) : Math.round(current.us_aqi);
+
+    const staleness = evaluateAirQualityStaleness(normalizedIso, nowMs);
+    const locationParts = [geo.name, geo.admin1, geo.country].filter(Boolean);
+
+    const reading: AirQualityReading = {
+      cityQuery: rawCity.trim(),
+      resolvedLocation: `${locationParts.join(', ')} (${geo.latitude.toFixed(2)}°, ${geo.longitude.toFixed(2)}°)`,
+      pm25UgM3,
+      pm10UgM3,
+      usAqi,
+      category: classifyUsAqi(usAqi),
+      source: 'Live · Open-Meteo Air Quality API',
+      dataOrigin: 'live',
+      timestampIso: normalizedIso,
+      isStale: staleness.isStale,
+      staleReason: staleness.staleReason,
+      units: {
+        pm25: 'µg/m³',
+        pm10: 'µg/m³',
+        usAqi: 'US AQI (0-500+)'
+      }
+    };
+
+    this.airQualityCache.set(cityKey, reading, CACHE_TTL_MS, nowMs);
+
+    return { ok: true, reading, cached: false };
   }
 
   private async geocodeCity(
@@ -204,49 +180,57 @@ export class AirQualityService {
     geoUrl.searchParams.set('language', 'en');
     geoUrl.searchParams.set('format', 'json');
 
-    try {
-      const response = await this.fetchWithTimeout(geoUrl.toString());
-      if (!response.ok) {
-        return {
-          ok: false,
-          code: 'UPSTREAM_UNAVAILABLE',
-          message: `Geocoding service returned status ${response.status}. Select clearly labeled sample data or enter a manual reading.`
-        };
-      }
-      const data = (await response.json()) as { results?: GeoResult[] };
-      const first = data?.results?.[0];
-      if (
-        !first ||
-        typeof first.latitude !== 'number' ||
-        typeof first.longitude !== 'number'
-      ) {
-        return {
-          ok: false,
-          code: 'NOT_FOUND',
-          message: `No location matched "${searchName}". Try a nearby major city, select sample data, or enter a manual PM2.5 reading.`
-        };
-      }
-      return { ok: true, geo: first };
-    } catch {
+    const response = await this.fetchJson(geoUrl, 'Geocoding');
+    if (!response.ok) return response;
+
+    const parsed = geoResponseSchema.safeParse(response.data);
+    if (!parsed.success) {
       return {
-        ok: false,
-        code: 'UPSTREAM_UNAVAILABLE',
-        message:
-          'Unable to reach geocoding service for live air-quality lookup. Select sample data or enter a manual reading.'
+        ok: false, code: 'INVALID_RESPONSE',
+        message: 'Geocoding returned invalid location data. Try a nearby city or select sample data.'
       };
     }
+    const geo = parsed.data.results?.[0];
+    if (!geo) {
+      return {
+        ok: false, code: 'NOT_FOUND',
+        message: `No location matched "${searchName}". Try a nearby major city, select sample data, or enter a manual PM2.5 reading.`
+      };
+    }
+    return { ok: true, geo };
   }
 
-  private async fetchWithTimeout(url: string): Promise<Response> {
+  private async fetchJson(
+    url: URL,
+    service: string
+  ): Promise<{ ok: true; data: unknown } | AirQualityFetchError> {
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
     try {
-      return await this.fetchImpl(url, {
+      const response = await this.fetchImpl(url.toString(), {
         signal: controller.signal,
         headers: { Accept: 'application/json' }
       });
+      if (!response.ok) {
+        return {
+          ok: false, code: 'UPSTREAM_UNAVAILABLE',
+          message: `${service} service returned status ${response.status}. Select sample data or enter a manual reading.`
+        };
+      }
+      return { ok: true, data: await response.json() };
+    } catch (error) {
+      if (error instanceof SyntaxError) {
+        return {
+          ok: false, code: 'INVALID_RESPONSE',
+          message: `${service} returned unreadable data. Select sample data or enter a manual reading.`
+        };
+      }
+      return {
+        ok: false, code: 'UPSTREAM_UNAVAILABLE',
+        message: `Unable to read data from the ${service} service. Select sample data or enter a manual reading.`
+      };
     } finally {
-      clearTimeout(timeoutId);
+      clearTimeout(timer);
     }
   }
 }

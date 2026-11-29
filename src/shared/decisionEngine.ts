@@ -1,6 +1,6 @@
+import { buildIndoorAirQualityRecommendation } from './indoorAirRecommendation.js';
 import { convertCurrencyToInr } from './constants.js';
 import {
-  buildIndoorAirQualityRecommendation,
   buildRoutineRecommendation,
   buildSustainableAlternativeRecommendation
 } from './planRecommendations.js';

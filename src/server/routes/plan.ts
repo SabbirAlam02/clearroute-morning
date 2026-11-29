@@ -1,3 +1,4 @@
+import { asyncRoute, validationFailure } from '../http.js';
 import { Router } from 'express';
 import { evaluateAirQualityStaleness } from '../../shared/airQualityUtils.js';
 import { buildMorningPlan, computePlanDiff } from '../../shared/decisionEngine.js';
@@ -11,15 +12,10 @@ export function createPlanRouter(
 ): Router {
   const router = Router();
 
-  router.post('/', async (req, res) => {
+  router.post('/', asyncRoute(async (req, res) => {
     const parsed = PlanRequestSchema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({
-        error:
-          parsed.error.issues[0]?.message ??
-          'Invalid household inputs for morning plan.',
-        fieldErrors: parsed.error.flatten().fieldErrors
-      });
+      res.status(400).json(validationFailure(parsed.error));
       return;
     }
 
@@ -74,7 +70,7 @@ export function createPlanRouter(
       diff,
       aiExplanation
     });
-  });
+  }));
 
   return router;
 }

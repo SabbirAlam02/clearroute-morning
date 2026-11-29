@@ -6,8 +6,8 @@ import type {
 } from '../../shared/types.js';
 import {
   CommunityNoticeInputSchema,
-  detectCommunityPii
-} from '../../shared/validation.js';
+  findNoticePrivacyIssues
+} from '../../shared/communityPrivacy.js';
 import { postCommunityNotice } from '../api/client.js';
 
 interface CommunityActionPanelProps {
@@ -54,7 +54,14 @@ export function CommunityActionPanel({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const livePiiHits = detectCommunityPii(`${corridorZone} ${message}`);
+  const draft = { category, corridorZone, schoolWindow, message };
+  const privacyIssues = findNoticePrivacyIssues(draft);
+  const livePiiHits = [...new Set(privacyIssues.flatMap(issue => issue.labels))];
+
+  function privacyAttributes(field: 'corridorZone' | 'schoolWindow' | 'message') {
+    const flagged = privacyIssues.some(issue => issue.field === field);
+    return { 'aria-invalid': flagged, 'aria-describedby': flagged ? 'community-pii-alert' : undefined };
+  }
 
   function handleCategoryChange(nextCategory: CommunityCategory) {
     setCategory(nextCategory);
@@ -67,12 +74,7 @@ export function CommunityActionPanel({
     event.preventDefault();
     setStatusMessage(null);
 
-    const parsed = CommunityNoticeInputSchema.safeParse({
-      category,
-      corridorZone,
-      schoolWindow,
-      message
-    });
+    const parsed = CommunityNoticeInputSchema.safeParse(draft);
     if (!parsed.success) {
       setError(
         parsed.error.issues[0]?.message ??
@@ -100,12 +102,7 @@ export function CommunityActionPanel({
 
   async function handleCopySafeMessage() {
     setStatusMessage(null);
-    const parsed = CommunityNoticeInputSchema.safeParse({
-      category,
-      corridorZone,
-      schoolWindow,
-      message
-    });
+    const parsed = CommunityNoticeInputSchema.safeParse(draft);
     if (!parsed.success) {
       setError(
         parsed.error.issues[0]?.message ??
@@ -115,12 +112,16 @@ export function CommunityActionPanel({
     }
     setError(null);
     const formatted = `[${corridorZone.trim()} · ${schoolWindow.trim()}] ${message.trim()}`;
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(formatted);
-      setStatusMessage('Copied anonymous parent-group message to clipboard.');
-    } else {
-      setStatusMessage(`Ready to share: ${formatted}`);
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(formatted);
+        setStatusMessage('Copied anonymous parent-group message to clipboard.');
+        return;
+      }
+    } catch {
+      // A browser can expose the clipboard API while denying this write.
     }
+    setStatusMessage(`Ready to share: ${formatted}`);
   }
 
   return (
@@ -177,6 +178,7 @@ export function CommunityActionPanel({
             <label htmlFor="community-window">School Arrival / Pickup Window</label>
             <input
               id="community-window"
+              {...privacyAttributes('schoolWindow')}
               type="text"
               maxLength={40}
               value={schoolWindow}
@@ -191,6 +193,7 @@ export function CommunityActionPanel({
           </label>
           <input
             id="community-zone"
+            {...privacyAttributes('corridorZone')}
             type="text"
             maxLength={60}
             value={corridorZone}
@@ -208,10 +211,7 @@ export function CommunityActionPanel({
             maxLength={240}
             value={message}
             onChange={(e) => setMessage(e.target.value)}
-            aria-invalid={livePiiHits.length > 0}
-            aria-describedby={
-              livePiiHits.length > 0 ? 'community-pii-alert' : undefined
-            }
+            {...privacyAttributes('message')}
           />
         </div>
 

@@ -1,3 +1,4 @@
+import { asyncRoute, validationFailure } from '../http.js';
 import { Router } from 'express';
 import {
   classifyUsAqi,
@@ -13,7 +14,7 @@ export function createAirQualityRouter(
 ): Router {
   const router = Router();
 
-  router.get('/', async (req, res) => {
+  router.get('/', asyncRoute(async (req, res) => {
     const rawCity =
       typeof req.query.city === 'string' ? req.query.city.trim() : '';
 
@@ -43,7 +44,7 @@ export function createAirQualityRouter(
       cached: result.cached,
       airQuality: result.reading
     });
-  });
+  }));
 
   router.get('/samples', (_req, res) => {
     res.json({
@@ -58,8 +59,7 @@ export function createAirQualityRouter(
     if (!parsed.success) {
       res.status(400).json({
         status: 'invalid',
-        error: parsed.error.issues[0]?.message ?? 'Invalid manual air-quality reading.',
-        fieldErrors: parsed.error.flatten().fieldErrors
+        ...validationFailure(parsed.error)
       });
       return;
     }

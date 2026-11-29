@@ -6,7 +6,7 @@ import {
 import { Socket } from 'node:net';
 import type { Express, Request, Response } from 'express';
 import { describe, expect, it, vi } from 'vitest';
-import { createApp, sanitizeErrorMessage } from '../src/server/app.js';
+import { createApp } from '../src/server/app.js';
 import { AirQualityService } from '../src/server/services/airQualityService.js';
 import { BoundedTtlCache } from '../src/server/services/boundedCache.js';
 import {
@@ -327,13 +327,6 @@ describe('Express API integration (offline, repeatable without live API keys)', 
     );
     expect(oversizedRes.status).toBe(413);
 
-    const syntheticKeyPattern = ['AIza', 'SyD1234567890ABCDEFGHIJKLMNOP'].join('');
-    expect(
-      sanitizeErrorMessage(new Error(`Failed using ${syntheticKeyPattern}`))
-    ).toBe('Failed using [REDACTED_KEY]');
-    expect(
-      sanitizeErrorMessage(new Error('Auth failed: Bearer secret_token_123456'))
-    ).toBe('Auth failed: Bearer [REDACTED]');
     expect(aqFailRes.headers['content-security-policy']).toContain(
       "default-src 'self'"
     );
@@ -384,4 +377,34 @@ describe('Express API integration (offline, repeatable without live API keys)', 
     expect((await invokeApp(strictRateApp, 'GET', '/api/health')).status).toBe(200);
     expect((await invokeApp(strictRateApp, 'GET', '/api/health')).status).toBe(429);
   });
+});
+
+it('returns a generic error when an async service fails and keeps request details out of logs', async () => {
+  const airQualityService = createMockAqService();
+  vi.spyOn(airQualityService, 'getAirQualityForCity').mockRejectedValue(new Error('Private household details'));
+  const logger = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    const { app } = createApp({ airQualityService });
+    const result = await invokeApp(app, 'GET', '/api/bootstrap?city=Delhi');
+    expect(result.status).toBe(500);
+    expect(result.body.error).toBe('Internal server error while processing your request.');
+    expect(logger).toHaveBeenCalled();
+    expect(JSON.stringify(logger.mock.calls)).not.toContain('Private household details');
+  } finally {
+    logger.mockRestore();
+  }
+});
+
+it('rejects personal contact details in the arrival window before storing a notice', async () => {
+  const { app, communityStore } = createApp();
+  const before = communityStore.listNotices();
+  const result = await invokeApp(app, 'POST', '/api/community', {
+    category: 'no-idling',
+    schoolWindow: '08:00 contact parent@example.com',
+    corridorZone: 'Main Gate',
+    message: 'Please switch engines off during pickup.'
+  });
+  expect(result.status).toBe(400);
+  expect(result.body.fieldErrors.schoolWindow).toBeDefined();
+  expect(communityStore.listNotices()).toEqual(before);
 });

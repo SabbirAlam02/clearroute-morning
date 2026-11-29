@@ -384,3 +384,48 @@ describe('travel estimate boundaries', () => {
     expect(plan.constraintChangePrompts.some(p => p.constraint === 'Morning timing window')).toBe(false);
   });
 });
+describe('consistency between a plan and its explanation', () => {
+  it('uses the measured US AQI to explain the polluted-morning ranking when PM2.5 is low', () => {
+    const input = { ...DEFAULT_HOUSEHOLD_INPUT, commuteDurationMinutes: 10 };
+    const cleanPlan = buildMorningPlan(input, CLEAN_AQ);
+    const mixedReading = { ...CLEAN_AQ, usAqi: 151, category: 'Unhealthy' as const };
+    const pollutedPlan = buildMorningPlan(input, mixedReading);
+
+    expect(cleanPlan.selectedModeId).toBe('walkOrCycle');
+    expect(pollutedPlan.selectedModeId).toBe('schoolBus');
+    expect(pollutedPlan.recommendations.routine.whyItFits).toContain('US AQI 151');
+    expect(pollutedPlan.recommendations.routine.whyItFits).toContain('polluted-morning travel priorities');
+  });
+
+  it.each([
+    ['hepa_purifier', 29, 'Zero-Cost'],
+    ['hepa_purifier', 30, 'HEPA'],
+    ['diy_box_fan', 34, 'Zero-Cost'],
+    ['diy_box_fan', 35, 'Box-Fan']
+  ] as const)('checks the remaining budget for %s at %i INR', (homePurifier, remainder, title) => {
+    const input = { ...DEFAULT_HOUSEHOLD_INPUT, dailyBudget: 60 + remainder, homePurifier };
+    const plan = buildMorningPlan(input, SEVERE_DELHI_AQ);
+
+    expect(plan.allocatedTravelCostInr).toBe(60);
+    expect(plan.remainingBudgetInr).toBe(remainder);
+    expect(plan.recommendations.indoorAirQuality.title).toContain(title);
+  });
+
+  it('identifies walking when availability is its only failing constraint and all rides exceed the budget', () => {
+    const input = {
+      ...DEFAULT_HOUSEHOLD_INPUT,
+      commuteDurationMinutes: 10,
+      dailyBudget: 0,
+      travelOptions: { ...DEFAULT_HOUSEHOLD_INPUT.travelOptions, walkOrCycle: false }
+    };
+    const plan = buildMorningPlan(input, CLEAN_AQ);
+
+    expect(plan.routineStatus).toBe('NO_FEASIBLE_OPTION');
+    expect(plan.constraintChangePrompts.some(prompt => prompt.constraint.includes('Walk / Cycle'))).toBe(true);
+    const unlocked = buildMorningPlan({
+      ...input,
+      travelOptions: { ...input.travelOptions, walkOrCycle: true }
+    }, CLEAN_AQ);
+    expect(unlocked.selectedModeId).toBe('walkOrCycle');
+  });
+});

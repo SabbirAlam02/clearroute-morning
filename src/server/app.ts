@@ -1,3 +1,4 @@
+import { asyncRoute } from './http.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
@@ -21,13 +22,6 @@ export interface AppDependencies {
 interface RateBucket {
   count: number;
   resetAtMs: number;
-}
-
-export function sanitizeErrorMessage(err: unknown): string {
-  const raw = err instanceof Error ? err.message : 'Unexpected server error.';
-  return raw
-    .replace(/AIza[0-9A-Za-z\-_]{20,}/g, '[REDACTED_KEY]')
-    .replace(/Bearer\s+[A-Za-z0-9\-_.]{12,}/gi, 'Bearer [REDACTED]');
 }
 
 export function createApp(deps?: AppDependencies): {
@@ -58,7 +52,7 @@ export function createApp(deps?: AppDependencies): {
 
   app.use(express.json({ limit: '64kb' }));
 
-  // Lightweight sliding-window rate limiter on API endpoints
+  // Per-client fixed-window rate limiter on API endpoints
   const rateBuckets = new Map<string, RateBucket>();
   app.use('/api', (req, res, next) => {
     const ip = req.ip || 'local';
@@ -95,7 +89,7 @@ export function createApp(deps?: AppDependencies): {
   });
 
   // Single-request bootstrap to avoid multi-request waterfall on initial page load
-  app.get('/api/bootstrap', async (req, res) => {
+  app.get('/api/bootstrap', asyncRoute(async (req, res) => {
     const city =
       typeof req.query.city === 'string' && req.query.city.trim().length >= 2
         ? req.query.city.trim().slice(0, 80)
@@ -112,7 +106,7 @@ export function createApp(deps?: AppDependencies): {
       communityNotices: communityStore.listNotices(),
       geminiConfigured: geminiService.isConfigured()
     });
-  });
+  }));
 
   app.use('/api/air-quality', createAirQualityRouter(airQualityService));
   app.use('/api/plan', createPlanRouter(airQualityService, geminiService));
@@ -129,7 +123,8 @@ export function createApp(deps?: AppDependencies): {
         ? (err as { status: number }).status
         : 500;
     const safeStatus = statusCode >= 400 && statusCode < 600 ? statusCode : 500;
-    console.error('[API Error]', sanitizeErrorMessage(err));
+    // Parser and upstream error messages can contain fragments of a household request.
+    console.error('[API Error]', { status: safeStatus, method: _req.method });
     res.status(safeStatus).json({
       error:
         safeStatus === 413

@@ -1,9 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
-import {
-  DEFAULT_HOUSEHOLD_INPUT,
-  SAMPLE_AIR_QUALITY_PRESETS,
-  TRAVEL_MODE_ORDER
-} from '../shared/constants.js';
+import { useState } from 'react';
+import { DEFAULT_HOUSEHOLD_INPUT, TRAVEL_MODE_ORDER } from '../shared/constants.js';
+import type { HouseholdInput } from '../shared/types.js';
+import { useAirQuality } from './hooks/useAirQuality.js';
+import { useMorningPlan } from './hooks/useMorningPlan.js';
+import { AirQualityBanner } from './components/AirQualityBanner.js';
+import { CommunityActionPanel } from './components/CommunityActionPanel.js';
+import { GeminiCoachPanel } from './components/GeminiCoachPanel.js';
+import { HeaderBar } from './components/HeaderBar.js';
+import { HouseholdForm } from './components/HouseholdForm.js';
+import { PlanCards } from './components/PlanCards.js';
+import { PlanComparisonDiff } from './components/PlanComparisonDiff.js';
 
 function areHouseholdInputsEqual(a: HouseholdInput, b: HouseholdInput): boolean {
   return (
@@ -21,196 +27,25 @@ function areHouseholdInputsEqual(a: HouseholdInput, b: HouseholdInput): boolean 
     )
   );
 }
-import type { PreviousPlanSummaryInput } from '../shared/decisionEngine.js';
-import type {
-  AirQualityReading,
-  CommunityNotice,
-  HouseholdInput,
-  PlanResponsePayload
-} from '../shared/types.js';
-import {
-  fetchBootstrap,
-  fetchLiveAirQuality,
-  generateMorningPlan,
-  submitManualAirQuality,
-  type SamplePresetItem
-} from './api/client.js';
-import { AirQualityBanner } from './components/AirQualityBanner.js';
-import { CommunityActionPanel } from './components/CommunityActionPanel.js';
-import { GeminiCoachPanel } from './components/GeminiCoachPanel.js';
-import { HeaderBar } from './components/HeaderBar.js';
-import { HouseholdForm } from './components/HouseholdForm.js';
-import { PlanCards } from './components/PlanCards.js';
-import { PlanComparisonDiff } from './components/PlanComparisonDiff.js';
-
-const DEFAULT_SAMPLE_LIST: SamplePresetItem[] = Object.entries(
-  SAMPLE_AIR_QUALITY_PRESETS
-).map(([key, reading]) => ({ key, reading }));
 
 export function App() {
-  const [householdInput, setHouseholdInput] = useState<HouseholdInput>(
-    DEFAULT_HOUSEHOLD_INPUT
-  );
-  const [airQuality, setAirQuality] = useState<AirQualityReading | null>(null);
-  const [airQualityError, setAirQualityError] = useState<string | null>(null);
-  const [samplePresets, setSamplePresets] =
-    useState<SamplePresetItem[]>(DEFAULT_SAMPLE_LIST);
-  const [communityNotices, setCommunityNotices] = useState<CommunityNotice[]>([]);
-  const [aqLoading, setAqLoading] = useState(true);
+  const [householdInput, setHouseholdInput] = useState(DEFAULT_HOUSEHOLD_INPUT);
+  const air = useAirQuality(householdInput.city);
+  const plan = useMorningPlan();
+  const planInputSnapshot = plan.current?.household;
+  const planResult = plan.current?.response;
 
-  const [planResult, setPlanResult] = useState<PlanResponsePayload | null>(null);
-  const [planInputSnapshot, setPlanInputSnapshot] =
-    useState<HouseholdInput | null>(null);
-  const [planError, setPlanError] = useState<string | null>(null);
-  const [planLoading, setPlanLoading] = useState(false);
-
-  const bootstrapCityRef = useRef(DEFAULT_HOUSEHOLD_INPUT.city);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    let active = true;
-
-    async function loadInitial() {
-      setAqLoading(true);
-      try {
-        const data = await fetchBootstrap(
-          bootstrapCityRef.current,
-          controller.signal
-        );
-        if (!active) return;
-        setAirQuality(data.airQuality);
-        setAirQualityError(data.airQualityError);
-        if (data.samplePresets.length > 0) {
-          setSamplePresets(data.samplePresets);
-        }
-        setCommunityNotices(data.communityNotices);
-      } catch (err) {
-        if (!active || (err instanceof Error && err.name === 'AbortError')) {
-          return;
-        }
-        setAirQualityError(
-          err instanceof Error
-            ? err.message
-            : 'Unable to load initial air-quality data.'
-        );
-      } finally {
-        if (active) {
-          setAqLoading(false);
-        }
-      }
-    }
-
-    void loadInitial();
-    return () => {
-      active = false;
-      controller.abort();
-    };
-  }, []);
-
-  async function handleRefreshLiveAq() {
-    const cityToFetch = householdInput.city.trim();
-    if (cityToFetch.length < 2) {
-      setAirQualityError('Enter a city name of at least 2 characters first.');
-      return;
-    }
-    setAqLoading(true);
-    setAirQualityError(null);
-    try {
-      const liveReading = await fetchLiveAirQuality(cityToFetch);
-      setAirQuality(liveReading);
-    } catch (err) {
-      setAirQualityError(
-        err instanceof Error
-          ? err.message
-          : 'Live air-quality data unavailable. Choose a sample preset or manual entry.'
-      );
-    } finally {
-      setAqLoading(false);
-    }
-  }
-
-  function handleSelectSample(preset: AirQualityReading) {
-    setAirQuality({
-      ...preset,
-      cityQuery: householdInput.city.trim() || preset.cityQuery
-    });
-    setAirQualityError(null);
-  }
-
-  async function handleApplyManualAq(pm25UgM3: number) {
-    const cityName = householdInput.city.trim() || 'Delhi-NCR';
-    setAqLoading(true);
-    setAirQualityError(null);
-    try {
-      const manual = await submitManualAirQuality(cityName, pm25UgM3);
-      setAirQuality(manual);
-    } catch (err) {
-      setAirQualityError(
-        err instanceof Error ? err.message : 'Unable to apply manual reading.'
-      );
-    } finally {
-      setAqLoading(false);
-    }
-  }
-
-  async function handleGeneratePlan(validatedInput: HouseholdInput) {
-    setPlanLoading(true);
-    setPlanError(null);
-
-    let previousPlanSummary: PreviousPlanSummaryInput | undefined;
-    if (planResult && planInputSnapshot) {
-      previousPlanSummary = {
-        selectedModeId: planResult.plan.selectedModeId,
-        selectedModeLabel: planResult.plan.selectedModeLabel,
-        recommendedDepartureTime: planResult.plan.recommendedDepartureTime,
-        allocatedTravelCostInr: planResult.plan.allocatedTravelCostInr,
-        indoorActionTitle:
-          planResult.plan.recommendations.indoorAirQuality.title,
-        sustainableActionTitle:
-          planResult.plan.recommendations.sustainableAlternative.title,
-        householdInput: planInputSnapshot
-      };
-    }
-
-    try {
-      const sameCityActiveAq =
-        airQuality &&
-        (airQuality.dataOrigin !== 'live' ||
-          airQuality.cityQuery.trim().toLowerCase() ===
-            validatedInput.city.trim().toLowerCase())
-          ? airQuality
-          : undefined;
-
-      const response = await generateMorningPlan({
-        householdInput: validatedInput,
-        airQuality: sameCityActiveAq,
-        previousPlanSummary
-      });
-
-      setAirQuality(response.plan.airQualitySnapshot);
-      setAirQualityError(null);
-      setPlanResult(response);
-      setPlanInputSnapshot(validatedInput);
-    } catch (err) {
-      setPlanError(
-        err instanceof Error
-          ? err.message
-          : 'Could not generate morning plan. Try selecting sample or manual air-quality data.'
-      );
-    } finally {
-      setPlanLoading(false);
-    }
+  function handleGeneratePlan(validatedInput: HouseholdInput) {
+    return plan.generate(validatedInput, air.reading, air.capturePlanReading());
   }
 
   function handleResetDefaults() {
     setHouseholdInput(DEFAULT_HOUSEHOLD_INPUT);
-    setPlanResult(null);
-    setPlanInputSnapshot(null);
-    setPlanError(null);
+    plan.reset();
   }
 
   const hasUnappliedFormEdits =
-    planInputSnapshot !== null &&
+    planInputSnapshot !== undefined &&
     !areHouseholdInputsEqual(planInputSnapshot, householdInput);
 
   return (
@@ -224,13 +59,13 @@ export function App() {
       <main id="main-content">
         <AirQualityBanner
           city={householdInput.city}
-          airQuality={airQuality}
-          airQualityError={airQualityError}
-          samplePresets={samplePresets}
-          loading={aqLoading}
-          onRefreshLive={handleRefreshLiveAq}
-          onSelectSample={handleSelectSample}
-          onApplyManual={handleApplyManualAq}
+          airQuality={air.reading}
+          airQualityError={air.error}
+          samplePresets={air.samplePresets}
+          loading={air.loading}
+          onRefreshLive={air.refresh}
+          onSelectSample={air.selectSample}
+          onApplyManual={air.applyManual}
         />
 
         <div className="layout-grid">
@@ -240,13 +75,13 @@ export function App() {
             onSubmit={handleGeneratePlan}
             onResetDefaults={handleResetDefaults}
             hasGeneratedPlan={Boolean(planResult)}
-            isSubmitting={planLoading}
+            isSubmitting={plan.loading}
           />
 
           <div>
-            {planError && (
+            {plan.error && (
               <div className="alert alert--danger" role="alert">
-                <strong>Plan generation failed:</strong> {planError}
+                <strong>Plan generation failed:</strong> {plan.error}
               </div>
             )}
 
@@ -292,8 +127,8 @@ export function App() {
               city={householdInput.city}
               schoolStartTime={householdInput.schoolStartTime}
               plan={planResult?.plan ?? null}
-              notices={communityNotices}
-              onNoticesUpdated={setCommunityNotices}
+              notices={air.communityNotices}
+              onNoticesUpdated={air.setCommunityNotices}
             />
           </div>
         </div>
